@@ -136,12 +136,15 @@
 
   <!-- Lightweight preloader shown instantly. -->
   <div id="preloader">
-    <video id="video" muted playsinline webkit-playsinline preload="auto"></video>
+    <video id="video" autoplay muted playsinline webkit-playsinline preload="auto"></video>
   </div>
   <script>
     /* Set poster + src immediately (during parse) so the poster paints ASAP. */
     (function(){
       var v = document.getElementById("video");
+      /* Some WebKit/Blink builds don't propagate the muted ATTRIBUTE to the muted
+         PROPERTY, which silently disqualifies the video from muted autoplay. */
+      v.defaultMuted = true; v.muted = true;
       v.poster = window.__CFG.poster;
       v.src = window.__CFG.src;
     })();
@@ -219,24 +222,44 @@
     }
     video.addEventListener("ended", function(){ if (!cutStarted) runCut(); });
 
-    // ---- 3) Autoplay; on block, don't trap the user ----
-    function boot(){
-      phase = "intro"; updateDebug();
-      startCutWatch();
+    // ---- 3) Start playback ASAP — belt-and-suspenders for mobile autoplay.
+    // iOS WebKit may ignore preload and never fire loadedmetadata until a load is
+    // initiated, so nothing here may gate on that event. The reliable starter is the
+    // engine-scheduled `autoplay` attribute (muted+playsinline); JS play() attempts
+    // are layered on top, with the first touch as a gesture unlock of last resort. ----
+    var playStarted = false;
+    video.addEventListener("playing", function(){ playStarted = true; }, { once:true });
+
+    function tryPlay(){
+      if (cutStarted || playStarted) return;
       var p = video.play();
-      if (p && typeof p.catch === "function"){
-        p.catch(function(){
-          startPlayableLoad();
-          after(1200, runCut); // hold the poster briefly, then cut through
-        });
-      }
-      // Watchdog: never let the funnel hang.
-      after((video.duration ? video.duration * 1000 : 6000) + 2000, function(){
-        if (!cutStarted) runCut();
-      });
+      if (p && typeof p.catch === "function") p.catch(function(){});
     }
-    if (video.readyState >= 1) boot();
-    else video.addEventListener("loadedmetadata", boot, { once:true });
+
+    phase = "intro"; updateDebug();
+    startCutWatch();                 // idles cheaply until duration is known
+    tryPlay();                       // attempt now, synchronously during page load
+    video.addEventListener("loadedmetadata", tryPlay);
+    video.addEventListener("canplay", tryPlay);
+    document.addEventListener("touchstart", tryPlay, { once:true, passive:true });
+    document.addEventListener("pointerdown", tryPlay, { once:true });
+    // Browsers pause muted video in hidden tabs — resume the intro when the user
+    // comes back (the duration watchdog still covers the never-returns case).
+    document.addEventListener("visibilitychange", function(){
+      if (!document.hidden && !cutStarted && !video.ended && video.paused){
+        var p = video.play(); if (p && typeof p.catch === "function") p.catch(function(){});
+      }
+    });
+
+    // Autoplay truly blocked (Low Power / Data Saver): don't trap the user on the
+    // poster — cut through to the playable.
+    after(4000, function(){
+      if (!playStarted && !cutStarted){ startPlayableLoad(); runCut(); }
+    });
+    // Once playing, watchdog the full intro so a stall can't strand the funnel.
+    video.addEventListener("playing", function(){
+      after((video.duration || 12) * 1000 + 2000, function(){ if (!cutStarted) runCut(); });
+    }, { once:true });
 
     // ---- 4) The cut ----
     function reflow(el){ void el.offsetWidth; }
