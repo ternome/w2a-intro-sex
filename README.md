@@ -51,7 +51,9 @@ for i in 1 2 3 4; do
   ffmpeg -y -i assets/intro$i.mp4 -frames:v 1 -vf "scale=720:-2" -q:v 4 poster$i.jpg
 done
 ```
-Веса: intro1 384K · intro2 724K · intro3 952K · intro4 880K; постеры 68–105K.
+Веса: intro1 628K (5.6с) · intro2 724K · intro3 904K · intro4 880K; постеры 68–105K.
+intro3 уже был 720p/без звука/~630кбит/с → пересжатие не делалось, только `-c copy
+-movflags +faststart` (lossless-ремукс ради стриминга первых кадров).
 (Постер — JPEG, а не WebP: в системной сборке ffmpeg нет webp-энкодера, а постер
 виден доли секунды — разница в весе несущественна.)
 
