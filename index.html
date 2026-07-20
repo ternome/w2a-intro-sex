@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Hero Wars Alliance</title>
+<link rel="preconnect" href="https://heroesweb-a.akamaihd.net" crossorigin>
+<link rel="dns-prefetch" href="https://heroesweb-a.akamaihd.net">
+<script>
+  /* Parse config synchronously, before any element renders, so the correct
+     poster + video src are set on first paint (no flash of the wrong intro). */
+  (function(){
+    var p = new URLSearchParams(location.search);
+    var intro = parseInt(p.get("intro"), 10); if (!(intro >= 1 && intro <= 4)) intro = 1;
+    var fx = p.get("fx"); if (["flash","dip","zoom","fall"].indexOf(fx) < 0) fx = "flash";
+    window.__CFG = {
+      intro: intro,
+      fx: fx,
+      debug: p.get("debug") === "1",
+      src: "intro" + intro + ".mp4",
+      poster: "poster" + intro + ".jpg"
+    };
+  })();
+</script>
+<style>
+  *{ box-sizing:border-box; }
+  html,body{
+    margin:0; height:100%; background:#000; overflow:hidden;
+    overscroll-behavior:none; touch-action:manipulation;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+    -webkit-user-select:none; user-select:none; -webkit-tap-highlight-color:transparent;
+  }
+
+  /* Playable — loads hidden in the background, revealed by the cut. */
+  #playable{
+    position:fixed; inset:0; width:100%; height:100%; border:0; background:#000;
+    opacity:0; pointer-events:none; z-index:1;
+    transition:opacity .3s ease;
+    will-change:transform,opacity;
+  }
+  #playable.reveal{ opacity:1; pointer-events:auto; z-index:30; }
+
+  /* Preloader layer (intro video + instant poster). */
+  #preloader{
+    position:fixed; inset:0; z-index:10; background:#000;
+    will-change:transform;
+  }
+  #preloader.gone{ opacity:0; pointer-events:none; }
+  #video{ width:100%; height:100%; object-fit:cover; display:block; }
+
+  /* ============================================================
+     CUT — the transition overlay. z above both preloader and the
+     revealed playable, so color washes / speed-lines sit on top.
+     Base state is invisible + inert; each fx toggles its own look.
+     ============================================================ */
+  #cut{
+    position:fixed; inset:0; z-index:40; pointer-events:none; opacity:0;
+    will-change:opacity;
+  }
+  #cut.flash{ background:#fff; }
+  #cut.dip{ background:#000; }
+  /* fall: vertical speed-lines that sell the whip and mask the layer seam */
+  #cut.fall{
+    background:
+      repeating-linear-gradient(
+        to bottom,
+        rgba(255,255,255,0)    0px,
+        rgba(255,255,255,.10)  2px,
+        rgba(255,255,255,0)    5px,
+        rgba(255,255,255,0)    11px),
+      repeating-linear-gradient(
+        to bottom,
+        rgba(180,210,255,0)    0px,
+        rgba(180,210,255,.14)  3px,
+        rgba(180,210,255,0)    8px);
+    mix-blend-mode:screen;
+  }
+
+  /* ZOOM — video punches in + blurs; iframe crossfades in from a slight scale. */
+  #preloader.zoom #video{
+    transform:scale(1.35);
+    -webkit-filter:brightness(1.6) blur(14px); filter:brightness(1.6) blur(14px);
+    transition:transform .35s ease-in, -webkit-filter .35s ease-in, filter .35s ease-in;
+  }
+
+  /* FLASH — extra "camera overexposure" ramp on the outgoing video. */
+  #preloader.flash-bright #video{
+    -webkit-filter:brightness(2.4); filter:brightness(2.4);
+    transition:-webkit-filter .2s ease-in, filter .2s ease-in;
+  }
+
+  /* FALL — directional vertical motion blur on the outgoing layer. */
+  #preloader.vblur{ -webkit-filter:url(#vblur); filter:url(#vblur); }
+
+  /* Reveal spinner — only if the playable is still loading when the cut ends. */
+  #loader{
+    position:fixed; inset:0; z-index:50; display:none;
+    align-items:center; justify-content:center; background:#000;
+  }
+  #loader.show{ display:flex; }
+  .spinner{
+    width:54px; height:54px; border-radius:50%;
+    border:5px solid rgba(255,255,255,.18); border-top-color:#fff;
+    animation:spin 1s linear infinite;
+  }
+  @keyframes spin{ to{ transform:rotate(360deg); } }
+
+  /* ============================================================
+     DEBUG PANEL — dev only (?debug=1). Fixed strip at the bottom.
+     ============================================================ */
+  #debug{
+    position:fixed; left:0; right:0; bottom:0; z-index:60;
+    background:rgba(12,14,20,.82); color:#e8ecf4; backdrop-filter:blur(6px);
+    -webkit-backdrop-filter:blur(6px); padding:8px 10px calc(8px + env(safe-area-inset-bottom));
+    font-size:12px; line-height:1.35; border-top:1px solid rgba(255,255,255,.12);
+  }
+  #debug .row{ display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:3px 0; }
+  #debug .lbl{ opacity:.6; width:42px; flex:0 0 auto; }
+  #debug button{
+    -webkit-appearance:none; appearance:none; border:1px solid rgba(255,255,255,.18);
+    background:rgba(255,255,255,.06); color:#e8ecf4; border-radius:7px;
+    padding:5px 9px; font-size:12px; font-weight:600; cursor:pointer;
+  }
+  #debug button.on{ background:#3f7bff; border-color:#5b90ff; color:#fff; }
+  #debug button:active{ transform:scale(.94); }
+  #debug .status{
+    margin-top:5px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+    font-size:11px; opacity:.85; white-space:pre;
+  }
+</style>
+</head>
+<body>
+  <!-- Heavy playable: starts loading in the background while the intro plays. -->
+  <iframe id="playable" allow="autoplay; fullscreen" allowfullscreen scrolling="no" title="Hero Wars"></iframe>
+
+  <!-- Lightweight preloader shown instantly. -->
+  <div id="preloader">
+    <video id="video" muted playsinline webkit-playsinline preload="auto"></video>
+  </div>
+  <script>
+    /* Set poster + src immediately (during parse) so the poster paints ASAP. */
+    (function(){
+      var v = document.getElementById("video");
+      v.poster = window.__CFG.poster;
+      v.src = window.__CFG.src;
+    })();
+  </script>
+
+  <!-- Transition overlay + spinner. -->
+  <div id="cut"></div>
+  <div id="loader"><div class="spinner"></div></div>
+
+  <!-- Directional vertical blur filter used by the "fall" cut. -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <filter id="vblur"><feGaussianBlur stdDeviation="0 16"/></filter>
+  </svg>
+
+  <script>
+  (function(){
+    // URL is a placeholder for now — swapped later. Kept as a single constant.
+    var PLAYABLE_URL = "https://heroesweb-a.akamaihd.net/i/playables/playables/hw/pldungeonroof23a.html";
+
+    var CFG       = window.__CFG;
+    var video     = document.getElementById("video");
+    var preloader = document.getElementById("preloader");
+    var iframe    = document.getElementById("playable");
+    var cutEl     = document.getElementById("cut");
+    var loader    = document.getElementById("loader");
+
+    var playableReady = false;   // iframe finished loading
+    var loadStarted   = false;   // iframe src assigned
+    var cutStarted    = false;   // transition has begun
+    var phase         = "boot";
+    var loadT0        = 0;       // ms timestamp when iframe load began
+    var loadMs        = 0;       // ms it took the iframe to load
+    var timers        = [];      // pending cut timeouts (cancelable on replay)
+    var rafId         = 0;
+
+    var reduceMotion = window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    function after(ms, fn){ timers.push(setTimeout(fn, ms)); }
+    function clearTimers(){ timers.forEach(clearTimeout); timers = []; }
+
+    // Lead time (s) before the video ends at which each cut should start,
+    // so the transition's peak lands right at the intro's final frame.
+    function leadFor(fx){
+      return { flash:0.20, dip:0.25, zoom:0.35, fall:0.45, fade:0.20 }[fx] || 0.20;
+    }
+
+    // ---- 1) Background load of the heavy playable ----
+    function startPlayableLoad(){
+      if (loadStarted) return;
+      loadStarted = true;
+      loadT0 = performance.now();
+      iframe.src = PLAYABLE_URL;
+      updateDebug();
+    }
+    iframe.addEventListener("load", function(){
+      if (!loadStarted) return;
+      playableReady = true;
+      loadMs = Math.round(performance.now() - loadT0);
+      if (phase === "playable") hideLoader();
+      updateDebug();
+    });
+    video.addEventListener("playing", startPlayableLoad, { once:true });
+    after(800, startPlayableLoad); // safety if "playing" never fires
+
+    // ---- 2) Cut trigger: rAF-watch the last second (timeupdate is too coarse) ----
+    function startCutWatch(){
+      cancelAnimationFrame(rafId);
+      (function tick(){
+        if (cutStarted) return;
+        var d = video.duration;
+        if (d && video.currentTime >= d - leadFor(CFG.fx)){ runCut(); return; }
+        rafId = requestAnimationFrame(tick);
+      })();
+    }
+    video.addEventListener("ended", function(){ if (!cutStarted) runCut(); });
+
+    // ---- 3) Autoplay; on block, don't trap the user ----
+    function boot(){
+      phase = "intro"; updateDebug();
+      startCutWatch();
+      var p = video.play();
+      if (p && typeof p.catch === "function"){
+        p.catch(function(){
+          startPlayableLoad();
+          after(1200, runCut); // hold the poster briefly, then cut through
+        });
+      }
+      // Watchdog: never let the funnel hang.
+      after((video.duration ? video.duration * 1000 : 6000) + 2000, function(){
+        if (!cutStarted) runCut();
+      });
+    }
+    if (video.readyState >= 1) boot();
+    else video.addEventListener("loadedmetadata", boot, { once:true });
+
+    // ---- 4) The cut ----
+    function reflow(el){ void el.offsetWidth; }
+
+    function revealPlayable(){ iframe.classList.add("reveal"); }
+
+    function finishCut(){
+      phase = "playable";
+      try { video.pause(); } catch(e){}
+      preloader.style.display = "none";
+      // reset transient inline styles so the iframe is a clean full-screen layer
+      iframe.style.transition = ""; iframe.style.transform = ""; iframe.style.opacity = "";
+      cutEl.className = ""; cutEl.style.cssText = "";
+      if (!playableReady) showLoader();
+      updateDebug();
+    }
+
+    function runCut(){
+      if (cutStarted) return;
+      cutStarted = true;
+      cancelAnimationFrame(rafId);
+      startPlayableLoad(); // safety — ensure load is underway
+      phase = "cut"; updateDebug();
+
+      var fx = reduceMotion ? "fade" : CFG.fx;
+
+      if (fx === "flash" || fx === "dip"){
+        var inMs  = fx === "flash" ? 200 : 250;
+        var outMs = fx === "flash" ? 350 : 300;
+        cutEl.className = fx;
+        if (fx === "flash") preloader.classList.add("flash-bright");
+        cutEl.style.transition = "opacity " + inMs + "ms ease-in";
+        reflow(cutEl); cutEl.style.opacity = "1";
+        after(inMs, function(){
+          revealPlayable();                              // swap under the color wash
+          cutEl.style.transition = "opacity " + outMs + "ms ease-out";
+          cutEl.style.opacity = "0";
+        });
+        after(inMs + outMs, finishCut);
+
+      } else if (fx === "zoom"){
+        preloader.classList.add("zoom");                 // video punches in + blurs
+        after(300, function(){                           // near peak, crossfade the game in
+          revealPlayable();
+          iframe.style.transform = "scale(1.08)"; iframe.style.opacity = "0";
+          iframe.style.transition = "none"; reflow(iframe);
+          iframe.style.transition = "transform .35s ease-out, opacity .18s ease-out";
+          iframe.style.transform = "scale(1)"; iframe.style.opacity = "1";
+        });
+        after(300 + 220, finishCut);
+
+      } else if (fx === "fall"){
+        // Vertical whip: video flies up, game drops in from below, in one motion.
+        cutEl.className = "fall"; cutEl.style.opacity = "0";
+        cutEl.style.transition = "opacity .15s ease-in"; reflow(cutEl);
+        cutEl.style.opacity = ".55";
+
+        revealPlayable();
+        iframe.style.transform = "translateY(100%)"; iframe.style.transition = "none";
+        reflow(iframe);
+        iframe.style.transition = "transform .42s cubic-bezier(.4,0,.25,1.06)";
+        iframe.style.transform = "translateY(0)";       // mild overshoot = "landing"
+
+        preloader.classList.add("vblur");
+        preloader.style.transition = "transform .42s cubic-bezier(.4,0,.25,1)";
+        preloader.style.transform = "translateY(-100%) scaleY(1.06)";
+
+        after(300, function(){
+          cutEl.style.transition = "opacity .2s ease-out"; cutEl.style.opacity = "0";
+        });
+        after(470, function(){
+          preloader.classList.remove("vblur");
+          preloader.style.transition = ""; preloader.style.transform = "";
+          finishCut();
+        });
+
+      } else { // fade — reduced-motion degrade: quick, gentle crossfade
+        revealPlayable();
+        preloader.classList.add("gone");
+        after(340, finishCut);
+      }
+    }
+
+    // ---- Spinner ----
+    function showLoader(){ loader.classList.add("show"); }
+    function hideLoader(){ loader.classList.remove("show"); }
+
+    // ============================================================
+    // DEBUG PANEL (?debug=1)
+    // ============================================================
+    var dbgStatus = null;
+    function updateDebug(){
+      if (!dbgStatus) return;
+      dbgStatus.textContent =
+        "phase: " + phase +
+        "   ready: " + (playableReady ? ("yes (" + loadMs + "ms)") : (loadStarted ? "loading…" : "idle")) +
+        "\nintro: " + CFG.intro + "   fx: " + CFG.fx;
+    }
+
+    function setURL(intro, fx){
+      var u = new URL(location.href);
+      u.searchParams.set("intro", intro);
+      u.searchParams.set("fx", fx);
+      u.searchParams.set("debug", "1");
+      return u.toString();
+    }
+
+    // Replay only the cut — no page reload, no re-download of the playable.
+    function replayCut(){
+      clearTimers();
+      cancelAnimationFrame(rafId);
+      cutStarted = false;
+      iframe.classList.remove("reveal");
+      iframe.style.cssText = "";
+      preloader.style.display = "";
+      preloader.classList.remove("gone","vblur","zoom","flash-bright");
+      preloader.style.cssText = "";
+      cutEl.className = ""; cutEl.style.cssText = "";
+      hideLoader();
+      phase = "intro"; updateDebug();
+      var t = Math.max(0, (video.duration || 2) - 1.5);
+      try { video.currentTime = t; } catch(e){}
+      video.play().catch(function(){});
+      startCutWatch();
+    }
+
+    function buildDebug(){
+      var el = document.createElement("div");
+      el.id = "debug";
+
+      // intro selector — changing intro reloads (guarantees a clean run)
+      var r1 = document.createElement("div"); r1.className = "row";
+      r1.innerHTML = '<span class="lbl">intro</span>';
+      [1,2,3,4].forEach(function(n){
+        var b = document.createElement("button");
+        b.textContent = n; if (n === CFG.intro) b.className = "on";
+        b.onclick = function(){ location.href = setURL(n, CFG.fx); };
+        r1.appendChild(b);
+      });
+
+      // fx selector — applied live (fx only matters at cut time)
+      var r2 = document.createElement("div"); r2.className = "row";
+      r2.innerHTML = '<span class="lbl">cut</span>';
+      var fxBtns = {};
+      ["flash","dip","zoom","fall"].forEach(function(f){
+        var b = document.createElement("button");
+        b.textContent = f; if (f === CFG.fx) b.className = "on";
+        b.onclick = function(){
+          CFG.fx = f;
+          for (var k in fxBtns) fxBtns[k].className = (k === f) ? "on" : "";
+          history.replaceState(null, "", setURL(CFG.intro, f));
+          updateDebug();
+        };
+        fxBtns[f] = b; r2.appendChild(b);
+      });
+
+      // actions
+      var r3 = document.createElement("div"); r3.className = "row";
+      r3.innerHTML = '<span class="lbl">run</span>';
+      var bReplay = document.createElement("button");
+      bReplay.textContent = "⟲ Replay all";
+      bReplay.onclick = function(){ location.href = setURL(CFG.intro, CFG.fx); };
+      var bCut = document.createElement("button");
+      bCut.textContent = "⏭ Cut again";
+      bCut.onclick = replayCut;
+      r3.appendChild(bReplay); r3.appendChild(bCut);
+
+      dbgStatus = document.createElement("div"); dbgStatus.className = "status";
+
+      el.appendChild(r1); el.appendChild(r2); el.appendChild(r3); el.appendChild(dbgStatus);
+      document.body.appendChild(el);
+      updateDebug();
+    }
+    if (CFG.debug) buildDebug();
+  })();
+  </script>
+</body>
+</html>

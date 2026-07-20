@@ -1,0 +1,5 @@
+# Source masters & internal docs — kept in the repo, but not part of the served site
+assets/
+PLAN.md
+README.md
+.claude/
